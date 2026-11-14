@@ -1,0 +1,8 @@
+{
+  "name": "Snake.io Neon Arena Pro",
+  "description": "Multiplayer Snake.io game with glowing neon arena, smooth controls, and real-time Socket.io action.",
+  "permissions": [],
+  "capabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
