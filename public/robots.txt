@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+Disallow: /socket.io/
+
+Sitemap: https://ais-pre-oft6m7tlrpbbggyq72nddx-923068173755.europe-west2.run.app/sitemap.xml

@@ -7,7 +7,7 @@
     "dev": "node server.js",
     "start": "node server.js",
     "build": "echo \"Build complete\"",
-    "lint": "node -c server.js"
+    "lint": "node -c server.js && node -c lib/seo.js && node -c public/js/gameRules.js && node -c public/js/renderer.js"
   },
 "dependencies": {
     "body-parser": "^2.4.0",

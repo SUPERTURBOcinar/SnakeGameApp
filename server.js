@@ -1,35 +1,69 @@
 const express = require('express');
 const http = require('http');
+const fs = require('fs');
 const { Server } = require('socket.io');
 const path = require('path');
+const {
+  BASE_RADIUS,
+  BASE_SCORE,
+  calcRadius,
+  calcTargetTrailLength,
+  canBoost,
+  isOutOfBounds,
+  checkBodyCollision,
+  buildLeaderboard
+} = require('./public/js/gameRules');
+const {
+  resolveSiteUrl,
+  buildRobotsTxt,
+  buildSitemapXml,
+  injectSiteUrl
+} = require('./lib/seo');
 
 const app = express();
 const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: "*" } });
+
+const indexHtmlTemplate = fs.readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8');
+
+app.get('/robots.txt', (req, res) => {
+  const siteUrl = resolveSiteUrl(req, process.env.APP_URL);
+  res.type('text/plain; charset=utf-8').send(buildRobotsTxt(siteUrl));
+});
+
+app.get('/sitemap.xml', (req, res) => {
+  const siteUrl = resolveSiteUrl(req, process.env.APP_URL);
+  res.type('application/xml; charset=utf-8').send(buildSitemapXml(siteUrl));
+});
+
+app.get(['/', '/index.html'], (req, res) => {
+  const siteUrl = resolveSiteUrl(req, process.env.APP_URL);
+  res.type('text/html; charset=utf-8').send(injectSiteUrl(indexHtmlTemplate, siteUrl));
+});
 
 app.use(express.static(path.join(__dirname, 'public')));
 app.get('/favicon.ico', (req, res) => res.sendFile(path.join(__dirname, 'favicon.ico')));
 
 const MAP_WIDTH = 4000;
 const MAP_HEIGHT = 4000;
-const MAX_FOOD = 500;
+const MAX_FOOD = 520;
 
 let players = {};
 let foods = [];
 
 function getRandomColor() {
-  const colors = ['#00ffcc', '#ff0055', '#0099ff', '#ffcc00', '#a855f7', '#ff6600', '#33ff33'];
+  const colors = ['#22c55e', '#ef4444', '#f97316', '#06b6d4', '#a855f7', '#eab308', '#ec4899'];
   return colors[Math.floor(Math.random() * colors.length)];
 }
 
 function spawnFood() {
-  const isSpecial = Math.random() < 0.1;
+  const isSpecial = Math.random() < 0.12;
   return {
     id: Math.random().toString(36).substr(2, 9),
-    x: Math.random() * (MAP_WIDTH - 40) + 20,
-    y: Math.random() * (MAP_HEIGHT - 40) + 20,
+    x: Math.random() * (MAP_WIDTH - 80) + 40,
+    y: Math.random() * (MAP_HEIGHT - 80) + 40,
     color: getRandomColor(),
-    size: isSpecial ? Math.random() * 6 + 8 : Math.random() * 3 + 4,
+    size: isSpecial ? Math.random() * 4 + 9 : Math.random() * 2.5 + 5,
     value: isSpecial ? 5 : 1
   };
 }
@@ -38,26 +72,38 @@ for (let i = 0; i < MAX_FOOD; i++) foods.push(spawnFood());
 
 io.on('connection', (socket) => {
   socket.on('join-game', (data) => {
-    const name = data.name || 'Misafir Yılan';
-    const color = data.color || getRandomColor();
-    const startX = Math.random() * (MAP_WIDTH - 600) + 300;
-    const startY = Math.random() * (MAP_HEIGHT - 600) + 300;
+    const safeData = data && typeof data === 'object' ? data : {};
+    const name = String(safeData.name || '').trim().slice(0, 14) || 'Misafir Yılan';
+    const color = safeData.color || '#ff9500';
+    const startX = Math.random() * (MAP_WIDTH - 800) + 400;
+    const startY = Math.random() * (MAP_HEIGHT - 800) + 400;
+    const initialLen = calcTargetTrailLength(BASE_SCORE);
 
     players[socket.id] = {
       id: socket.id,
       name: name,
-      x: startX, y: startY,
-      angle: 0, speed: 3.5, normalSpeed: 3.5, boostSpeed: 6.5, isBoosting: false,
-      radius: 12, score: 15, color: color, isBot: false,
-      trail: Array(20).fill({ x: startX, y: startY })
+      x: startX,
+      y: startY,
+      angle: 0,
+      speed: 3.6,
+      normalSpeed: 3.6,
+      boostSpeed: 6.6,
+      isBoosting: false,
+      radius: BASE_RADIUS,
+      score: BASE_SCORE,
+      color: color,
+      isBot: false,
+      trail: Array.from({ length: initialLen }, () => ({ x: startX, y: startY }))
     };
   });
 
   socket.on('player-update', (data) => {
     const player = players[socket.id];
-    if (!player) return;
-    player.angle = data.angle;
-    player.isBoosting = !!(data.isBoosting && player.score >= 20);
+    if (!player || !data || typeof data !== 'object') return;
+    if (typeof data.angle === 'number' && Number.isFinite(data.angle)) {
+      player.angle = data.angle;
+    }
+    player.isBoosting = !!(data.isBoosting && canBoost(player.score));
     player.speed = player.isBoosting ? player.boostSpeed : player.normalSpeed;
   });
 
@@ -71,13 +117,14 @@ function killPlayer(deadPlayerId, killerId) {
 
   if (deadPlayer.trail) {
     deadPlayer.trail.forEach((point, index) => {
-      if (index % 2 === 0) {
+      if (index % 3 === 0) {
         foods.push({
           id: Math.random().toString(36).substr(2, 9),
-          x: point.x + (Math.random() * 25 - 12.5),
-          y: point.y + (Math.random() * 25 - 12.5),
+          x: point.x + (Math.random() * 24 - 12),
+          y: point.y + (Math.random() * 24 - 12),
           color: deadPlayer.color === 'rainbow' ? getRandomColor() : deadPlayer.color,
-          size: Math.random() * 4 + 6, value: 2
+          size: Math.random() * 3.5 + 7,
+          value: 2
         });
       }
     });
@@ -91,40 +138,43 @@ function killPlayer(deadPlayerId, killerId) {
 setInterval(() => {
   for (let id in players) {
     let player = players[id];
+    if (!player) continue;
 
     player.x += Math.cos(player.angle) * player.speed;
     player.y += Math.sin(player.angle) * player.speed;
-    if (player.x <= 0 || player.x >= MAP_WIDTH || player.y <= 0 || player.y >= MAP_HEIGHT) {
+
+    if (isOutOfBounds(player.x, player.y, MAP_WIDTH, MAP_HEIGHT)) {
       killPlayer(id, null);
       continue;
     }
 
     player.trail.unshift({ x: player.x, y: player.y });
-    const targetTrailLength = Math.floor(player.score * 1.8) + 20;
+    const targetTrailLength = calcTargetTrailLength(player.score);
     while (player.trail.length > targetTrailLength) player.trail.pop();
-    player.radius = 12 + Math.min(28, Math.pow(Math.max(0, player.score - 15), 0.44) * 1.15);
+    player.radius = calcRadius(player.score);
 
-    if (player.isBoosting && player.score >= 20) {
-      player.score -= 0.14; // Puan daha hızlı eksilir
-      if (player.score < 20) {
+    if (player.isBoosting && canBoost(player.score)) {
+      player.score -= 0.14;
+      if (!canBoost(player.score)) {
         player.isBoosting = false;
         player.speed = player.normalSpeed;
       }
-      if (Math.random() < 0.6) { // Arkaya daha sık yem bırakır
+      if (Math.random() < 0.6) {
         const lastPart = player.trail[player.trail.length - 1];
         foods.push({
           id: Math.random().toString(36).substr(2, 9),
           x: lastPart ? lastPart.x : player.x,
           y: lastPart ? lastPart.y : player.y,
           color: player.color === 'rainbow' ? getRandomColor() : player.color,
-          size: 4,
+          size: 5,
           value: 1
         });
       }
-    } else if (player.isBoosting && player.score < 20) {
+    } else if (player.isBoosting && !canBoost(player.score)) {
       player.isBoosting = false;
       player.speed = player.normalSpeed;
     }
+
     for (let i = foods.length - 1; i >= 0; i--) {
       let food = foods[i];
       if (Math.hypot(player.x - food.x, player.y - food.y) < player.radius + food.size) {
@@ -137,23 +187,15 @@ setInterval(() => {
     for (let otherId in players) {
       if (id !== otherId) {
         let otherPlayer = players[otherId];
-        if (otherPlayer.trail) {
-          for (let i = 0; i < otherPlayer.trail.length; i++) {
-            const hitDist = (player.radius + (otherPlayer.radius || 12)) * 0.5;
-            if (Math.hypot(player.x - otherPlayer.trail[i].x, player.y - otherPlayer.trail[i].y) < hitDist) {
-              killPlayer(id, otherId);
-              break;
-            }
-          }
+        if (otherPlayer && checkBodyCollision(player.x, player.y, player.radius, otherPlayer.trail, otherPlayer.radius)) {
+          killPlayer(id, otherId);
+          break;
         }
       }
     }
   }
 
-  const leaderboard = Object.values(players)
-    .map(p => ({ name: p.name, score: Math.floor(p.score) }))
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 10);
+  const leaderboard = buildLeaderboard(players, 10);
 
   io.emit('game-tick', { players, foods, leaderboard, mapSize: { width: MAP_WIDTH, height: MAP_HEIGHT } });
 }, 1000 / 30);
@@ -161,5 +203,5 @@ setInterval(() => {
 const PORT = process.env.PORT || 3000;
 
 server.listen(PORT, '0.0.0.0', () => {
-    console.log(`Sunucu ${PORT} portunda başarıyla çalışıyor.`);
+  console.log(`Sunucu ${PORT} portunda başarıyla çalışıyor.`);
 });
